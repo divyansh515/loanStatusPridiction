@@ -1,0 +1,305 @@
+---
+output:
+  word_document: default
+  html_document: default
+---
+```{r}
+library(tidyverse)
+library(randomForest)
+library(caret)
+library(e1071)
+library(ROCR)
+```
+
+```{r}
+data <- read.csv("D:/Downloads/loan_data.csv")
+```
+
+```{r}
+print(data)
+```
+
+```{r}
+print("--- Data Structure (Factor Applied) ---")
+```
+
+```{r}
+str(data)
+```
+
+```{r}
+print("--- Missing Values Check (should be 0) ---")
+```
+
+```{r}
+sum(is.na(data))
+```
+
+```{r}
+data[data == ""] <- NA
+
+```
+
+```{r}
+sum(is.na(data))
+```
+
+```{r}
+colSums(is.na(data))
+```
+
+```{r}
+mode_value <- names(sort(table(data$Gender), decreasing = TRUE))[1]
+data$Gender[is.na(data$Gender)] <- mode_value
+
+mode_value <- names(sort(table(data$Dependents), decreasing = TRUE))[1]
+data$Dependents[is.na(data$Dependents)] <- mode_value
+
+mode_value <- names(sort(table(data$Self_Employed), decreasing = TRUE))[1]
+data$Self_Employed[is.na(data$Self_Employed)] <- mode_value
+
+data$Loan_Amount_Term[is.na(data$Loan_Amount_Term)] <- mean(data$Loan_Amount_Term, na.rm = TRUE)
+
+mode_value <- names(sort(table(data$Credit_History), decreasing = TRUE))[1]
+data$Credit_History[is.na(data$Credit_History)] <- mode_value
+```
+
+
+```{r}
+sum(is.na(data))
+```
+
+```{r}
+print(data)
+```
+
+```{r}
+summary(data)
+```
+
+```{r}
+data$Loan_Status <- factor(data$Loan_Status, levels = c('Y','N'), labels = c("Accepted", "Rejected"))
+```
+
+```{r}
+print(table(data$Loan_Status))
+```
+
+```{r}
+categorical_cols <- c("Gender", "Married", "Education", "Self_Employed", "Property_Area")
+```
+
+```{r}
+data[categorical_cols] <- lapply(data[categorical_cols], factor)
+```
+
+```{r}
+data$Credit_History <- as.numeric(data$Credit_History)
+```
+
+```{r}
+str(data)
+```
+
+```{r}
+#Set a consistent theme for plots 
+theme_set(theme_minimal())
+```
+
+```{r}
+#Plot loan_Status Variable Distribution ---
+Loan_Status_Plot <- ggplot(data, aes(x = Loan_Status, fill = Loan_Status))+
+  geom_bar() +
+  geom_text(stat = 'count', aes(label = after_stat(count)), vjust = -0.3) +
+  labs(
+    title = "Prevalence of Loan Status in the Dataset",
+    x = "Loan Status",
+    y = "Count",
+    fill = "Status"
+  ) +
+  scale_fill_manual(values = c("Accepted" = "green", "Rejected" = "red"))
+print(Loan_Status_Plot)
+```
+
+```{r}
+#Plot Applicant Income distribution by Loan Status ---
+#Shows if one group tends to be 
+income_Density_plot <- ggplot(data,aes(x = ApplicantIncome, fill = Loan_Status)) +
+  geom_density(alpha = 0.5) +
+  labs(
+    title = "Income Distributon By Loan Status",
+    x = "Income",
+    y = "Density",
+    fill = "Loan Status"
+  ) +
+  scale_fill_manual(values = c("Accepted" = "orange", "Rejected" = "purple"))
+print(income_Density_plot)
+```
+
+
+```{r}
+set.seed(123)
+trainIndex <- createDataPartition(data$Loan_Status, p = 0.7, list = FALSE)
+training <- data[trainIndex, ]
+testing <- data[-trainIndex, ]
+```
+
+```{r}
+set.seed(123)
+train_bal <- upSample(x = training[, -which(names(training) == "Loan_Status")],
+                      y = training$Loan_Status)
+names(train_bal)[ncol(train_bal)] <- "Loan_Status"
+```
+
+```{r}
+#num_cols <- c("ApplicantIncome", "CoapplicantIncome", "LoanAmount", "Loan_Amount_Term")
+#train_bal[num_cols] <- scale(train_bal[num_cols])
+#testing[num_cols] <- scale(testing[num_cols])
+
+num_cols <- c("ApplicantIncome", "CoapplicantIncome", "LoanAmount", "Loan_Amount_Term")
+
+# Calculate the mean and sd (scaling parameters) from the training set
+preProcValues <- preProcess(train_bal[num_cols], method = c("center", "scale"))
+
+# Apply these parameters to scale both Training and Testing data
+train_bal[num_cols] <- predict(preProcValues, train_bal[num_cols])
+testing[num_cols] <- predict(preProcValues, testing[num_cols])
+```
+
+```{r}
+train_bal <- train_bal %>% select(-Loan_ID)
+testing <- testing %>% select(-Loan_ID)
+```
+
+```{r}
+train_bal$Loan_Status <- relevel(train_bal$Loan_Status, ref = "Accepted")
+```
+
+```{r}
+print("--- Data Split Summary ---")
+```
+
+```{r}
+cat("Training set size:", nrow(training), "\n")
+```
+
+```{r}
+cat("Testing set size:", nrow(testing), "\n")
+```
+
+```{r}
+# ---- FIX: Ensure testing data uses same factor levels as train_bal ----
+for(col in names(train_bal)) {
+  if (is.factor(train_bal[[col]])) {
+    testing[[col]] <- factor(testing[[col]], levels = levels(train_bal[[col]]))
+  }
+}
+
+```
+
+```{r}
+# Model: Logistic Regression
+model_lr <- glm(Loan_Status ~ Gender + Married + Dependents + Education +  
+                  Self_Employed + ApplicantIncome + CoapplicantIncome + 
+                  LoanAmount + Loan_Amount_Term + Credit_History + Property_Area,
+                data = train_bal, family = binomial)
+
+```
+
+```{r}
+lr_probabilities <- predict(model_lr, newdata = testing, type = "response")
+
+lr_predictions <- factor(ifelse(lr_probabilities > 0.5,"Rejected", "Accepted" ),
+                         levels = c("Accepted", "Rejected"))
+
+lr_confusion_matrix <- confusionMatrix(lr_predictions, testing$Loan_Status, positive = "Accepted")
+```
+
+```{r}
+print("--- Logistic Regression Model Evaluation ---")
+```
+
+```{r}
+print(lr_confusion_matrix)
+```
+
+```{r}
+library(caret)
+cm <- confusionMatrix(lr_predictions,testing$Loan_Status)
+cm_table <- as.data.frame(cm$table)
+
+ggplot(cm_table, aes(x = Reference, y= Prediction, fill = Freq)) + 
+  geom_tile() + 
+  geom_text(aes(label = Freq), color = "white", size = 7) +
+  scale_fill_gradient(low="#2c7bb6",high="#d7191c") +
+  labs(
+    title = "Confusion Matrix - Logistic Regression",
+    x = "Actual",
+    y = "Predicted"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+print("--- Traing Random Forest Model ---")
+```
+
+```{r}
+model_rf <- randomForest(Loan_Status ~ Gender + Married + Dependents + Education +  Self_Employed + ApplicantIncome + CoapplicantIncome + LoanAmount + Loan_Amount_Term + Credit_History + Property_Area, data = train_bal, ntree = 100, importance = TRUE)
+```
+
+```{r}
+rf_predictions <- predict(model_rf, newdata = testing, type = "class")
+
+rf_confusion_matrix <- confusionMatrix(rf_predictions, testing$Loan_Status)
+
+print("--- Random Forest Model Evaluation ---")
+```
+
+```{r}
+print(rf_confusion_matrix)
+```
+
+```{r}
+importance_data <- importance(model_rf)
+ importance_df <- as.data.frame(importance_data) %>%
+ rownames_to_column("Feature") %>%
+ 
+ arrange(desc(MeanDecreaseGini))
+ 
+ importance_plot <- ggplot(importance_df, aes(x = reorder(Feature, MeanDecreaseGini), y = MeanDecreaseGini)) +
+ geom_col(fill = "#8da0cb") +
+ coord_flip() +
+ labs(
+ title = "Random Forest Feature Importance (Mean Decrease Gini)",
+ x = "Feature",
+ y = "Importance (Mean Decrease Gini)"
+ )
+ print(importance_plot)
+```
+
+```{r}
+print("--- Training Support Vector Machine Model ---")
+```
+
+```{r}
+model_svm <- svm(Loan_Status ~ Gender + Married + Dependents + Education +  Self_Employed + ApplicantIncome + CoapplicantIncome + LoanAmount + Loan_Amount_Term + Credit_History + Property_Area, data = train_bal, kernel = "sigmoid", probability = TRUE)
+```
+
+```{r}
+svm_predictions <- predict(model_svm, newdata = testing)
+```
+
+```{r}
+svm_confusion <- confusionMatrix(svm_predictions, testing$Loan_Status)
+print(svm_confusion)
+```
+`
+
+```{r}
+# After all training is complete
+#save(model_rf, model_lr, model_svm, file = "models.RData")
+# Save models AND the scaling parameters (preProcValues)
+save(model_rf, model_lr, model_svm, preProcValues, file = "models.RData")
+```
+
